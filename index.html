@@ -11,9 +11,9 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <!--
     Classic keypad for Safari on iOS 10.3 and later. Keep this file ES5:
-    no modules, no let/const, no arrows, no optional chaining. Those fail
-    before the keypad can paint. It speaks the cabinet channel already
-    in App.tsx. Do not route this page through the React bundle.
+    no modules, no let/const, no arrows, no optional chaining, no fetch.
+    Primary transport: Supabase Realtime WebSocket.
+    Fallback transport: Supabase Realtime HTTP Broadcast via XMLHttpRequest.
   -->
   <style>
     html, body { margin: 0; height: 100%; background: #000; color: #fff; }
@@ -28,7 +28,7 @@
     .wrap { max-width: 420px; margin: 0 auto; padding: 8px 12px 16px; box-sizing: border-box; }
     h1 { margin: 4px 0 0; font-size: 22px; letter-spacing: 0.14em; font-weight: 700; text-align: center; }
     .sub { margin: 2px 0 6px; text-align: center; color: #f5c16c; font-size: 12px; letter-spacing: 0.18em; }
-    .status { text-align: center; font-size: 13px; letter-spacing: 0.08em; margin: 0 0 8px; color: #aaa; }
+    .status { text-align: center; font-size: 13px; letter-spacing: 0.06em; margin: 0 0 8px; color: #aaa; }
     .status.ok { color: #7dffa0; }
     .status.wait { color: #f5c16c; }
     .status.bad { color: #ff6b6b; }
@@ -56,7 +56,7 @@
     .coin, .home-open, .go, .close {
       display: block; width: 100%; height: 48px; margin: 10px 0 0; font-size: 15px; letter-spacing: 0.12em;
     }
-    .home-open { background: #141414; color: #f5c16c; border-color: #5c4a28; }
+    .home-open { background: #141414; color: #f5c16c; border-color: #5c4a28; margin: 0 0 8px; }
     .credits { text-align: center; color: #888; font-size: 12px; letter-spacing: 0.14em; margin: 8px 0 0; }
     label { display: block; font-size: 13px; color: #aaa; margin: 8px 0; text-align: center; line-height: 1.4; }
     #session {
@@ -138,10 +138,14 @@
     var ref = 0;
     var joinRef = '1';
     var linked = false;
+    var httpReady = false;
+    var wsLastCode = '';
     var topic = '';
+    var subTopic = '';
     var retry = 0;
     var retryTimer = null;
     var heartTimer = null;
+    var fallbackTimer = null;
     var ignoreInputUntil = 0;
     var lastTap = 0;
     var lastKey = '';
@@ -192,22 +196,83 @@
       ref = ref + 1;
       return String(ref);
     }
+    function baseUrl() {
+      return String(cfg.url || '').replace(/['"]+/g, '').replace(/\/+$/g, '');
+    }
     function wsUrl() {
-      var base = String(cfg.url || '').replace(/['"]+/g, '').replace(/\/+$/g, '');
-      base = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+      var base = baseUrl().replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
       return base + '/realtime/v1/websocket?apikey=' + encodeURIComponent(cfg.key) + '&vsn=1.0.0';
     }
+    function httpBroadcastUrl() {
+      return baseUrl() + '/realtime/v1/api/broadcast';
+    }
     function sendRaw(msg) {
-      if (!socket || socket.readyState !== 1) return;
+      if (!socket || socket.readyState !== 1) return false;
       socket.send(JSON.stringify(msg));
+      return true;
+    }
+    function sendHttp(eventName, payload, cb) {
+      if (!cfg.url || !cfg.key || !subTopic) {
+        if (cb) cb(false, 'cfg');
+        return;
+      }
+      var xhr;
+      try { xhr = new XMLHttpRequest(); } catch (e) {
+        if (cb) cb(false, 'xhr');
+        return;
+      }
+      var done = false;
+      function finish(ok, code) {
+        if (done) return;
+        done = true;
+        if (cb) cb(ok, code);
+      }
+      xhr.open('POST', httpBroadcastUrl(), true);
+      xhr.setRequestHeader('apikey', cfg.key);
+      xhr.setRequestHeader('Authorization', 'Bearer ' + cfg.key);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 8000;
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) return;
+        if (xhr.status >= 200 && xhr.status < 300) finish(true, xhr.status);
+        else finish(false, xhr.status);
+      };
+      xhr.onerror = function () { finish(false, 'err'); };
+      xhr.ontimeout = function () { finish(false, 'timeout'); };
+      try {
+        xhr.send(JSON.stringify({
+          messages: [{
+            topic: subTopic,
+            event: eventName,
+            payload: payload,
+            private: false
+          }]
+        }));
+      } catch (e2) {
+        finish(false, 'send');
+      }
     }
     function push(eventName, payload) {
-      sendRaw({
-        topic: topic,
-        event: 'broadcast',
-        payload: { type: 'broadcast', event: eventName, payload: payload },
-        ref: nextRef(),
-        join_ref: joinRef
+      if (linked && socket && socket.readyState === 1) {
+        sendRaw({
+          topic: topic,
+          event: 'broadcast',
+          payload: { type: 'broadcast', event: eventName, payload: payload },
+          ref: nextRef(),
+          join_ref: joinRef
+        });
+        return;
+      }
+      sendHttp(eventName, payload, function (ok, code) {
+        if (linked) return;
+        if (ok) {
+          httpReady = true;
+          setStatus('Ready (HTTP)', 'ok');
+          var coin = $('coin');
+          if (coin) show(coin, true);
+        } else {
+          setStatus('Offline (WS ' + (wsLastCode || '-') + ' / HTTP ' + String(code) + ')', 'bad');
+        }
       });
     }
     function sendCommand(type, payload) {
@@ -216,7 +281,29 @@
       push('command', command);
     }
     function requestState() {
-      push('request_state', {});
+      if (linked && socket && socket.readyState === 1) {
+        sendRaw({
+          topic: topic,
+          event: 'broadcast',
+          payload: { type: 'broadcast', event: 'request_state', payload: {} },
+          ref: nextRef(),
+          join_ref: joinRef
+        });
+      }
+    }
+    function probeHttpFallback() {
+      if (linked) return;
+      sendHttp('request_state', {}, function (ok, code) {
+        if (linked) return;
+        if (ok) {
+          httpReady = true;
+          setStatus('Ready (HTTP)', 'ok');
+          var coin = $('coin');
+          if (coin) show(coin, true);
+        } else {
+          setStatus('Offline (WS ' + (wsLastCode || '-') + ' / HTTP ' + String(code) + ')', 'bad');
+        }
+      });
     }
     function stopHeart() {
       if (heartTimer) window.clearInterval(heartTimer);
@@ -262,12 +349,14 @@
         if (body.status === 'ok') {
           linked = true;
           retry = 0;
+          if (fallbackTimer) { window.clearTimeout(fallbackTimer); fallbackTimer = null; }
           setStatus('Linked', 'ok');
           requestState();
           window.setTimeout(requestState, 1000);
         } else {
           linked = false;
-          setStatus('Not linked', 'bad');
+          wsLastCode = 'join';
+          probeHttpFallback();
         }
         return;
       }
@@ -277,7 +366,7 @@
     }
     function scheduleRetry() {
       if (retryTimer) window.clearTimeout(retryTimer);
-      var wait = retry < 3 ? 2000 : 5000;
+      var wait = retry < 3 ? 2000 : 8000;
       retry = retry + 1;
       retryTimer = window.setTimeout(connect, wait);
     }
@@ -287,19 +376,25 @@
         return;
       }
       if (socket && (socket.readyState === 0 || socket.readyState === 1)) return;
-      topic = 'realtime:jukebox_remote_' + session;
+      subTopic = 'jukebox_remote_' + session;
+      topic = 'realtime:' + subTopic;
       joinRef = nextRef();
       linked = false;
-      setStatus('Connecting', 'wait');
+      if (!httpReady) setStatus('Connecting', 'wait');
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(function () {
+        if (!linked) probeHttpFallback();
+      }, 3500);
       var ws;
       try { ws = new WebSocket(wsUrl()); }
       catch (e) {
-        setStatus('Not linked', 'bad');
-        scheduleRetry();
+        wsLastCode = 'ctor';
+        probeHttpFallback();
         return;
       }
       socket = ws;
       ws.onopen = function () {
+        if (!httpReady) setStatus('Joining...', 'wait');
         startHeart();
         sendRaw({
           topic: topic,
@@ -326,12 +421,15 @@
           reader.readAsText(data);
         }
       };
-      ws.onerror = function () {};
-      ws.onclose = function () {
+      ws.onerror = function () {
+        wsLastCode = 'err';
+      };
+      ws.onclose = function (ev) {
         stopHeart();
         linked = false;
         if (socket === ws) socket = null;
-        setStatus('Connecting', 'wait');
+        if (ev && ev.code) wsLastCode = String(ev.code);
+        if (!httpReady) probeHttpFallback();
         scheduleRetry();
       };
     }
