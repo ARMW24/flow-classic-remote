@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Flow Remote">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="robots" content="noindex">
+  <title>Flow Remote</title>
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <!--
+    Classic keypad for Safari on iOS 10.3 and later. Keep this file ES5:
+    no modules, no let/const, no arrows, no optional chaining. Those fail
+    before the keypad can paint. It speaks the cabinet channel already
+    in App.tsx. Do not route this page through the React bundle.
+  -->
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; color: #fff; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-text-size-adjust: 100%;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button, input { font-family: inherit; }
+    input { -webkit-user-select: text; }
+    .wrap { max-width: 420px; margin: 0 auto; padding: 8px 12px 16px; box-sizing: border-box; }
+    h1 { margin: 4px 0 0; font-size: 22px; letter-spacing: 0.14em; font-weight: 700; text-align: center; }
+    .sub { margin: 2px 0 6px; text-align: center; color: #f5c16c; font-size: 12px; letter-spacing: 0.18em; }
+    .status { text-align: center; font-size: 13px; letter-spacing: 0.08em; margin: 0 0 8px; color: #aaa; }
+    .status.ok { color: #7dffa0; }
+    .status.wait { color: #f5c16c; }
+    .status.bad { color: #ff6b6b; }
+    .song { min-height: 28px; text-align: center; margin: 0 0 4px; }
+    .song b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .song span { display: block; color: #aaa; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .code {
+      margin: 0 auto 8px; width: 96px; height: 40px; line-height: 40px;
+      text-align: center; font-size: 28px; letter-spacing: 0.2em;
+      background: #111; border: 1px solid #333; border-radius: 8px;
+    }
+    .keys, .row { width: 100%; font-size: 0; text-align: center; }
+    .keys button, .row button, .coin, .home-open, .go, .close {
+      -webkit-appearance: none;
+      box-sizing: border-box;
+      border: 1px solid #333; background: #1a1a1a; color: #fff;
+      border-radius: 10px; font-size: 22px; font-weight: 700;
+    }
+    .keys button:active, .row button:active, .coin:active, .home-open:active, .go:active, .close:active {
+      background: #f5c16c; color: #111;
+    }
+    .keys button { width: 30%; height: 56px; margin: 0 1.5% 6px; }
+    .row { margin-top: 2px; }
+    .row button { width: 46%; height: 48px; margin: 0 1.5%; font-size: 16px; letter-spacing: 0.08em; }
+    .coin, .home-open, .go, .close {
+      display: block; width: 100%; height: 48px; margin: 10px 0 0; font-size: 15px; letter-spacing: 0.12em;
+    }
+    .home-open { background: #141414; color: #f5c16c; border-color: #5c4a28; }
+    .credits { text-align: center; color: #888; font-size: 12px; letter-spacing: 0.14em; margin: 8px 0 0; }
+    label { display: block; font-size: 13px; color: #aaa; margin: 8px 0; text-align: center; line-height: 1.4; }
+    #session {
+      display: block; width: 100%; box-sizing: border-box; height: 48px;
+      font-size: 20px; letter-spacing: 0.16em; text-align: center;
+      border-radius: 8px; border: 1px solid #444; background: #111; color: #fff;
+    }
+    .addr { margin: 10px 0 0; color: #777; font-size: 11px; word-wrap: break-word; text-align: center; line-height: 1.35; }
+    .sheet {
+      position: fixed; left: 0; right: 0; top: 0; bottom: 0;
+      background: #000; z-index: 2;
+    }
+    .sheet .card { max-width: 420px; margin: 24px auto; padding: 8px 18px 24px; box-sizing: border-box; }
+    .sheet h2 { font-size: 18px; letter-spacing: 0.08em; text-align: center; }
+    .sheet ol { padding-left: 22px; line-height: 1.45; font-size: 16px; }
+    .sheet li { margin: 0 0 10px; }
+    .off { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>FLOW</h1>
+    <p class="sub">CLASSIC REMOTE</p>
+
+    <div id="setup">
+      <label for="session">Type the Session ID from the cabinet QR screen. Then add this page to the Home Screen.</label>
+      <input id="session" type="text" maxlength="24" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">
+      <button type="button" class="go" id="open">OPEN KEYPAD</button>
+    </div>
+
+    <div id="deck" class="off">
+      <p id="status" class="status wait">Connecting</p>
+      <button type="button" class="home-open" id="home-open">ADD TO HOME SCREEN</button>
+      <div class="song"><b id="title"> </b><span id="artist"> </span></div>
+      <div id="code" class="code"> </div>
+      <div class="keys" id="keys">
+        <button type="button" data-k="1">1</button>
+        <button type="button" data-k="2">2</button>
+        <button type="button" data-k="3">3</button>
+        <button type="button" data-k="4">4</button>
+        <button type="button" data-k="5">5</button>
+        <button type="button" data-k="6">6</button>
+        <button type="button" data-k="7">7</button>
+        <button type="button" data-k="8">8</button>
+        <button type="button" data-k="9">9</button>
+        <button type="button" data-k="c">C</button>
+        <button type="button" data-k="0">0</button>
+        <button type="button" data-k="e">OK</button>
+      </div>
+      <div class="row">
+        <button type="button" id="play">PLAY</button>
+        <button type="button" id="skip">SKIP</button>
+      </div>
+      <button type="button" class="coin off" id="coin">INSERT COIN</button>
+      <p id="credits" class="credits"> </p>
+      <p id="addr" class="addr"></p>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet off">
+    <div class="card">
+      <h2>Add to Home Screen</h2>
+      <ol>
+        <li>Stay in Safari. The address must already contain this session.</li>
+        <li>Tap the Share button at the bottom. It is a square with an arrow pointing up.</li>
+        <li>Tap Add to Home Screen, then Add.</li>
+      </ol>
+      <p class="addr">The icon is named Flow Remote. It opens this keypad for this cabinet. The cabinet and the regular remote are unchanged.</p>
+      <button type="button" class="close" id="sheet-close">CLOSE</button>
+    </div>
+  </div>
+
+  <script src="classic-config.js"></script>
+  <script>
+  (function () {
+    var session = '';
+    var digits = '';
+    var socket = null;
+    var ref = 0;
+    var joinRef = '1';
+    var linked = false;
+    var topic = '';
+    var retry = 0;
+    var retryTimer = null;
+    var heartTimer = null;
+    var ignoreInputUntil = 0;
+    var lastTap = 0;
+    var lastKey = '';
+    var cfg = window.FS_CLASSIC || { url: '', key: '' };
+
+    function $(id) { return document.getElementById(id); }
+    function show(el, on) {
+      if (!el) return;
+      if (on) el.className = el.className.replace(/\boff\b/g, '').replace(/^\s+|\s+$/g, '');
+      else if (el.className.indexOf('off') === -1) el.className = el.className + ' off';
+    }
+    function pad2(s) {
+      s = String(s || '');
+      if (s.length >= 2) return s;
+      if (s.length === 1) return '0' + s;
+      return '00';
+    }
+    function cleanSession(raw) {
+      return String(raw || '').replace(/[^A-Za-z0-9_-]/g, '').toUpperCase();
+    }
+    function querySession() {
+      var q = window.location.search || '';
+      if (q.length < 2) return '';
+      var parts = q.substring(1).split('&');
+      var i;
+      for (i = 0; i < parts.length; i++) {
+        var pair = parts[i].split('=');
+        var name = '';
+        try { name = decodeURIComponent(pair[0] || ''); } catch (e) { name = pair[0] || ''; }
+        if (name === 'session') {
+          try { return decodeURIComponent((pair[1] || '').replace(/\+/g, ' ')); }
+          catch (e2) { return pair[1] || ''; }
+        }
+      }
+      return '';
+    }
+    function setStatus(text, kind) {
+      var el = $('status');
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'status ' + (kind || '');
+    }
+    function paintCode() {
+      var el = $('code');
+      if (el) el.textContent = digits || '\u00a0';
+    }
+    function nextRef() {
+      ref = ref + 1;
+      return String(ref);
+    }
+    function wsUrl() {
+      var base = String(cfg.url || '').replace(/['"]+/g, '').replace(/\/+$/g, '');
+      base = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+      return base + '/realtime/v1/websocket?apikey=' + encodeURIComponent(cfg.key) + '&vsn=1.0.0';
+    }
+    function sendRaw(msg) {
+      if (!socket || socket.readyState !== 1) return;
+      socket.send(JSON.stringify(msg));
+    }
+    function push(eventName, payload) {
+      sendRaw({
+        topic: topic,
+        event: 'broadcast',
+        payload: { type: 'broadcast', event: eventName, payload: payload },
+        ref: nextRef(),
+        join_ref: joinRef
+      });
+    }
+    function sendCommand(type, payload) {
+      var command = { type: type, timestamp: (new Date()).getTime() };
+      if (arguments.length > 1) command.payload = payload;
+      push('command', command);
+    }
+    function requestState() {
+      push('request_state', {});
+    }
+    function stopHeart() {
+      if (heartTimer) window.clearInterval(heartTimer);
+      heartTimer = null;
+    }
+    function startHeart() {
+      stopHeart();
+      heartTimer = window.setInterval(function () {
+        sendRaw({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: nextRef() });
+      }, 25000);
+    }
+    function applyState(state) {
+      if (!state) return;
+      var title = $('title');
+      var artist = $('artist');
+      var song = state.currentSong;
+      if (title) title.textContent = (song && song.title) ? song.title : ' ';
+      if (artist) artist.textContent = (song && song.artist) ? song.artist : ' ';
+      var play = $('play');
+      if (play) play.textContent = state.isPlaying ? 'PAUSE' : 'PLAY';
+      var credits = $('credits');
+      if (credits) {
+        if (state.freePlay) credits.textContent = 'FREE PLAY';
+        else credits.textContent = 'CREDITS ' + String(state.credits == null ? 0 : state.credits);
+      }
+      var coin = $('coin');
+      if (coin) show(coin, !state.freePlay);
+      var now = (new Date()).getTime();
+      if (state.controlInput != null && now > ignoreInputUntil) {
+        digits = String(state.controlInput).replace(/[^0-9]/g, '').substring(0, 2);
+        paintCode();
+      }
+    }
+    function onPayloadText(raw) {
+      var msg;
+      try { msg = JSON.parse(raw); } catch (e) { return; }
+      if (msg && msg.length) {
+        msg = { join_ref: msg[0], ref: msg[1], topic: msg[2], event: msg[3], payload: msg[4] };
+      }
+      if (!msg || !msg.event) return;
+      var body = msg.payload || {};
+      if (msg.event === 'phx_reply' && String(msg.ref) === String(joinRef)) {
+        if (body.status === 'ok') {
+          linked = true;
+          retry = 0;
+          setStatus('Linked', 'ok');
+          requestState();
+          window.setTimeout(requestState, 1000);
+        } else {
+          linked = false;
+          setStatus('Not linked', 'bad');
+        }
+        return;
+      }
+      if (msg.event !== 'broadcast') return;
+      if (body.event !== 'state_update' || !body.payload) return;
+      applyState(body.payload.state);
+    }
+    function scheduleRetry() {
+      if (retryTimer) window.clearTimeout(retryTimer);
+      var wait = retry < 3 ? 2000 : 5000;
+      retry = retry + 1;
+      retryTimer = window.setTimeout(connect, wait);
+    }
+    function connect() {
+      if (!session || !cfg.url || !cfg.key) {
+        setStatus('Keypad is not switched on', 'bad');
+        return;
+      }
+      if (socket && (socket.readyState === 0 || socket.readyState === 1)) return;
+      topic = 'realtime:jukebox_remote_' + session;
+      joinRef = nextRef();
+      linked = false;
+      setStatus('Connecting', 'wait');
+      var ws;
+      try { ws = new WebSocket(wsUrl()); }
+      catch (e) {
+        setStatus('Not linked', 'bad');
+        scheduleRetry();
+        return;
+      }
+      socket = ws;
+      ws.onopen = function () {
+        startHeart();
+        sendRaw({
+          topic: topic,
+          event: 'phx_join',
+          payload: {
+            config: {
+              broadcast: { self: false },
+              presence: { key: '' },
+              postgres_changes: [],
+              private: false
+            },
+            access_token: cfg.key
+          },
+          ref: joinRef,
+          join_ref: joinRef
+        });
+      };
+      ws.onmessage = function (ev) {
+        var data = ev.data;
+        if (typeof data === 'string') { onPayloadText(data); return; }
+        if (window.FileReader && data && data.size != null) {
+          var reader = new FileReader();
+          reader.onload = function () { onPayloadText(String(reader.result || '')); };
+          reader.readAsText(data);
+        }
+      };
+      ws.onerror = function () {};
+      ws.onclose = function () {
+        stopHeart();
+        linked = false;
+        if (socket === ws) socket = null;
+        setStatus('Connecting', 'wait');
+        scheduleRetry();
+      };
+    }
+    function holdInput() {
+      ignoreInputUntil = (new Date()).getTime() + 1200;
+    }
+    function tapDigit(n) {
+      var now = (new Date()).getTime();
+      if (now - lastTap < 50 && lastKey === n) return;
+      lastTap = now;
+      lastKey = n;
+      digits = digits.length < 2 ? digits + n : n;
+      holdInput();
+      paintCode();
+      sendCommand('KEY', n);
+    }
+    function tapClear() {
+      if (!digits) {
+        sendCommand('BACKSPACE');
+        return;
+      }
+      digits = digits.substring(0, digits.length - 1);
+      holdInput();
+      paintCode();
+      sendCommand('BACKSPACE');
+    }
+    function tapEnter() {
+      if (!digits) {
+        sendCommand('SELECT_FOCUS');
+        return;
+      }
+      var code = pad2(digits);
+      digits = '';
+      holdInput();
+      paintCode();
+      sendCommand('SELECT', code);
+    }
+    function bindPress(el, fn) {
+      if (!el) return;
+      var fromTouch = false;
+      el.addEventListener('touchend', function (e) {
+        fromTouch = true;
+        window.setTimeout(function () { fromTouch = false; }, 500);
+        if (e && e.preventDefault) e.preventDefault();
+        fn();
+      }, false);
+      el.addEventListener('click', function () {
+        if (fromTouch) return;
+        fn();
+      }, false);
+    }
+    function openDeck() {
+      show($('setup'), false);
+      show($('deck'), true);
+      var addr = $('addr');
+      if (addr) addr.textContent = window.location.href;
+      var home = $('home-open');
+      if (home && window.navigator && window.navigator.standalone) show(home, false);
+      paintCode();
+      connect();
+    }
+    function boot() {
+      session = cleanSession(querySession());
+      var input = $('session');
+      if (input && session) input.value = session;
+      if (input) {
+        input.addEventListener('keydown', function (e) {
+          if ((e.keyCode || e.which) === 13) {
+            var next = cleanSession(input.value);
+            if (next) window.location.href = '?session=' + encodeURIComponent(next);
+          }
+        }, false);
+      }
+      bindPress($('open'), function () {
+        var next = cleanSession(input ? input.value : '');
+        if (!next) return;
+        window.location.href = '?session=' + encodeURIComponent(next);
+      });
+      var keys = document.getElementById('keys');
+      if (keys) {
+        var buttons = keys.getElementsByTagName('button');
+        var i;
+        for (i = 0; i < buttons.length; i++) {
+          (function (btn) {
+            bindPress(btn, function () {
+              var k = btn.getAttribute('data-k');
+              if (k === 'c') tapClear();
+              else if (k === 'e') tapEnter();
+              else tapDigit(k);
+            });
+          })(buttons[i]);
+        }
+      }
+      bindPress($('play'), function () { sendCommand('PLAY_PAUSE'); });
+      bindPress($('skip'), function () { sendCommand('SKIP'); });
+      bindPress($('coin'), function () { sendCommand('COIN', 1); });
+      bindPress($('home-open'), function () { show($('sheet'), true); });
+      bindPress($('sheet-close'), function () { show($('sheet'), false); });
+      if (session) openDeck();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, false);
+    else boot();
+    window.addEventListener('pageshow', function () {
+      if (session && (!socket || socket.readyState === 3)) connect();
+    }, false);
+  })();
+  </script>
+</body>
+</html>

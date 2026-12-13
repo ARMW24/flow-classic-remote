@@ -1,0 +1,1 @@
+window.FS_CLASSIC={"url":"https://kjxwxevarkdhohdqoueo.supabase.co","key":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtqeHd4ZXZhcmtkaG9oZHFvdWVvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYzMzY5NTcsImV4cCI6MjA4MTkxMjk1N30.falcKdPM5XCHtIMSpOT9pH90Ilm4mAHasmLSKAZRyxo"};
